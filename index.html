@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>뉴스 요약 챗봇</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 16px;
+      background: #f5f5f5;
+      color: #222;
+    }
+    h1 {
+      font-size: 1.5rem;
+      margin-bottom: 8px;
+      color: #1a1a2e;
+    }
+    .sub {
+      color: #666;
+      font-size: 0.9rem;
+      margin-bottom: 24px;
+    }
+    .search-box {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 24px;
+    }
+    .search-box input {
+      flex: 1;
+      padding: 12px 14px;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      font-size: 1rem;
+    }
+    .search-box input:focus {
+      outline: none;
+      border-color: #2563eb;
+    }
+    .search-box button {
+      padding: 12px 20px;
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    .search-box button:hover { background: #1d4ed8; }
+    .search-box button:disabled {
+      background: #94a3b8;
+      cursor: not-allowed;
+    }
+    .message {
+      padding: 12px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+    }
+    .message.loading { background: #e0f2fe; color: #0369a1; }
+    .message.error { background: #fee2e2; color: #b91c1c; }
+    .message.empty { background: #fef3c7; color: #92400e; }
+    .result-header {
+      font-size: 0.95rem;
+      color: #475569;
+      margin-bottom: 16px;
+    }
+    .article {
+      background: #fff;
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 12px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+    .article h3 {
+      margin: 0 0 8px 0;
+      font-size: 1.05rem;
+      line-height: 1.4;
+    }
+    .article h3 a {
+      color: #1e293b;
+      text-decoration: none;
+    }
+    .article h3 a:hover { text-decoration: underline; }
+    .article .meta {
+      font-size: 0.8rem;
+      color: #64748b;
+      margin-bottom: 8px;
+    }
+    .summary-section {
+      background: #f0f9ff;
+      border: 1px solid #bae6fd;
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 20px;
+    }
+    .summary-section h2 {
+      font-size: 1rem;
+      margin: 0 0 10px 0;
+      color: #0369a1;
+    }
+    .summary-section .overview {
+      font-size: 0.9rem;
+      color: #0c4a6e;
+      line-height: 1.6;
+      margin-bottom: 10px;
+    }
+    .summary-section .headlines {
+      font-size: 0.85rem;
+      color: #475569;
+      padding-left: 1.2rem;
+      line-height: 1.5;
+    }
+    .summary-section .headlines li { margin-bottom: 4px; }
+    .article .summary-block {
+      margin-top: 10px;
+      padding: 12px;
+      background: #f8fafc;
+      border-radius: 8px;
+      border-left: 3px solid #2563eb;
+    }
+    .article .summary-block .label {
+      font-size: 0.75rem;
+      font-weight: bold;
+      color: #2563eb;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+    }
+    .article .summary {
+      font-size: 0.9rem;
+      color: #475569;
+      line-height: 1.5;
+      margin: 0;
+    }
+    .article .summary br { display: none; }
+  </style>
+</head>
+<body>
+  <h1>뉴스 요약 챗봇</h1>
+  <p class="sub">키워드를 입력하면 구글 뉴스에서 관련 뉴스 10개를 찾아 요약해 드려요.</p>
+
+  <div class="search-box">
+    <input type="text" id="keyword" placeholder="검색할 키워드 입력 (예: 인공지능, 삼성전자)" autofocus>
+    <button type="button" id="searchBtn">검색</button>
+  </div>
+
+  <div id="message" class="message" style="display: none;"></div>
+  <div id="result"></div>
+
+  <script>
+    (function () {
+      var GOOGLE_NEWS_RSS = "https://news.google.com/rss/search";
+      var CORS_PROXY = "https://api.allorigins.win/raw?url=";
+      var MAX_RESULTS = 10;
+
+      function buildRssUrl(query) {
+        var params = new URLSearchParams({
+          q: query,
+          hl: "kr-ko",
+          gl: "KR",
+          ceid: "KR:ko"
+        });
+        return GOOGLE_NEWS_RSS + "?" + params.toString();
+      }
+
+      function stripHtml(html) {
+        if (!html) return "";
+        var tmp = document.createElement("div");
+        tmp.innerHTML = html;
+        return (tmp.textContent || tmp.innerText || "").trim();
+      }
+
+      function showMessage(text, type) {
+        var el = document.getElementById("message");
+        el.textContent = text;
+        el.className = "message " + (type || "");
+        el.style.display = "block";
+      }
+
+      function hideMessage() {
+        document.getElementById("message").style.display = "none";
+      }
+
+      function buildSummarySection(keyword, articles) {
+        var headlines = articles.map(function (a) { return a.title; });
+        var listItems = headlines.map(function (t) { return "<li>" + t + "</li>"; }).join("");
+        return (
+          "<div class=\"summary-section\">" +
+          "<h2>이번 뉴스 요약</h2>" +
+          "<p class=\"overview\">'" + keyword + "' 관련 뉴스 " + articles.length + "건이 수집되었습니다. 아래에서 한눈에 제목을 확인한 뒤, 각 기사 블록의 요약과 링크를 참고하세요.</p>" +
+          "<ul class=\"headlines\">" + listItems + "</ul>" +
+          "</div>"
+        );
+      }
+
+      function showResult(keyword, articles) {
+        var container = document.getElementById("result");
+        if (!articles.length) {
+          container.innerHTML = "";
+          showMessage("관련 뉴스를 찾지 못했어요. 키워드를 바꿔서 다시 시도해 주세요.", "empty");
+          return;
+        }
+
+        hideMessage();
+        var summarySection = buildSummarySection(keyword, articles);
+        var header = "<p class=\"result-header\">총 " + articles.length + "개의 뉴스를 찾았어요.</p>";
+        var listHtml = articles.map(function (a, i) {
+          var title = a.title;
+          var link = a.link ? ("<a href=\"" + a.link + "\" target=\"_blank\" rel=\"noopener\">" + title + "</a>") : title;
+          var meta = a.published ? "<span class=\"meta\">" + a.published + "</span>" : "";
+          var summaryText = a.summary ? stripHtml(a.summary) : "";
+          var summaryBlock = summaryText
+            ? (
+                "<div class=\"summary-block\">" +
+                "<div class=\"label\">요약</div>" +
+                "<p class=\"summary\">" + summaryText + "</p>" +
+                "</div>"
+              )
+            : "";
+          return (
+            "<article class=\"article\">" +
+            "<h3>" + (i + 1) + ". " + link + "</h3>" +
+            meta +
+            summaryBlock +
+            "</article>"
+          );
+        }).join("");
+        container.innerHTML = summarySection + header + listHtml;
+      }
+
+      function setLoading(loading) {
+        var btn = document.getElementById("searchBtn");
+        btn.disabled = loading;
+        if (loading) {
+          showMessage("뉴스를 검색 중입니다. 잠시만 기다려 주세요...", "loading");
+        } else {
+          hideMessage();
+        }
+      }
+
+      document.getElementById("searchBtn").addEventListener("click", doSearch);
+      document.getElementById("keyword").addEventListener("keydown", function (e) {
+        if (e.key === "Enter") doSearch();
+      });
+
+      function doSearch() {
+        var keyword = document.getElementById("keyword").value.trim();
+        if (!keyword) return;
+
+        setLoading(true);
+        document.getElementById("result").innerHTML = "";
+
+        var rssUrl = buildRssUrl(keyword);
+        var proxyUrl = CORS_PROXY + encodeURIComponent(rssUrl);
+
+        fetch(proxyUrl)
+          .then(function (res) { return res.text(); })
+          .then(function (xmlText) {
+            var parser = new DOMParser();
+            var doc = parser.parseFromString(xmlText, "text/xml");
+            var items = doc.querySelectorAll("item");
+            var articles = [];
+            var limit = Math.min(MAX_RESULTS, items.length);
+            for (var i = 0; i < limit; i++) {
+              var item = items[i];
+              var titleEl = item.querySelector("title");
+              var linkEl = item.querySelector("link");
+              var descEl = item.querySelector("description");
+              var pubEl = item.querySelector("pubDate");
+              articles.push({
+                title: titleEl ? titleEl.textContent.trim() : "",
+                link: linkEl ? linkEl.textContent.trim() : "",
+                summary: descEl ? descEl.textContent.trim() : "",
+                published: pubEl ? pubEl.textContent.trim() : ""
+              });
+            }
+            showResult(keyword, articles);
+          })
+          .catch(function (err) {
+            showMessage("뉴스를 가져오는 중 문제가 발생했어요. 네트워크를 확인하거나 나중에 다시 시도해 주세요.", "error");
+            document.getElementById("result").innerHTML = "";
+          })
+          .finally(function () {
+            setLoading(false);
+          });
+      }
+    })();
+  </script>
+</body>
+</html>
